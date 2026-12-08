@@ -5,8 +5,11 @@ import { createApp } from './app.js';
 import { createNoosSync, noosConfigFromEnv } from './noos.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const store = openStore(process.env.DIALOGUES_DB || join(root, 'data', 'dialogues.sqlite'));
-const noos = createNoosSync(store, noosConfigFromEnv());
+const postgres = process.env.DIALOGUES_STORE === 'postgres';
+if (postgres && (!process.env.DIALOGUES_DATABASE_URL || process.env.NOOS_API_KEY || process.env.NOOS_API_URL))
+  throw new Error('PostgreSQL rehearsal requires a database and disabled outbound Noos sync');
+const store = postgres ? (await import('./pg-store.js')).postgresStore(process.env.DIALOGUES_DATABASE_URL) : openStore(process.env.DIALOGUES_DB || join(root, 'data', 'dialogues.sqlite'));
+const noos = postgres ? {enabled:false, status:slug=>store.syncStatus(slug)} : createNoosSync(store, noosConfigFromEnv());
 const server = createApp(store, root, { noos }).listen(Number(process.env.API_PORT || 7845), process.env.API_HOST || '127.0.0.1', () => {
   console.log('Deep Dialogues ready');
   // Reconcile published dialogues with Noos in the background; serving never waits on Noos.
@@ -15,4 +18,4 @@ const server = createApp(store, root, { noos }).listen(Number(process.env.API_PO
 if (noos.enabled) {
   setInterval(() => { noos.syncRetry().catch(e => console.error('Noos retry failed:', e.message)); }, 5 * 60 * 1000).unref();
 }
-for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => server.close(() => { store.db.close(); process.exit(0); }));
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => server.close(async () => { if (postgres) await store.close(); else store.db.close(); process.exit(0); }));
