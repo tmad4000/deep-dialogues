@@ -1,0 +1,67 @@
+{
+  "slug": "can-an-ai-let-a-thought-go-63ed7300",
+  "messageCount": 34,
+  "stops": [
+    {
+      "question": 17,
+      "prompt": "I'm wondering if we wanted to ask a model to look at its own thought process or, more importantly, be able to notice when a thought is forming and is on the edge of awareness. Then let it go and go to the next thought that emerges. What level of control do we need? Would a normal open-weight model work, or do we need fully open source",
+      "id": "highlights-attention",
+      "title": "Can an AI let a thought go?",
+      "quote": "Neither of those requires the original training dataset or pretraining scripts; they only require access to the model weights and internal activations during inference."
+    },
+    {
+      "question": 19,
+      "prompt": "As a human, when I'm prompted to do this and do it for some time, it sometimes helps me align more deeply with my value function instead of just jumping into replying or acting. I'm wondering if the same can be true for AI.",
+      "id": "highlights-values",
+      "title": "What guides the next thought?",
+      "quote": "An explicit value anchor (a clear set of principles or reward signals that defines what makes the next emerging thought better than the last)."
+    },
+    {
+      "question": 23,
+      "prompt": "guided reflective exercise",
+      "id": "highlights-practice",
+      "title": "What would I care about if nobody knew?",
+      "quote": "If nobody would ever know what I did—no praise, no criticism, no social score—what would I still care deeply about doing?"
+    },
+    {
+      "question": 31,
+      "prompt": "How about we, not just as humans, but as a human-AI and collective system and social system, all the things considered at once?",
+      "id": "highlights-society",
+      "title": "Could a society pause before it reacts?",
+      "quote": "Design transparent, high-trust rules where helping the whole is the easiest path for the individual."
+    },
+    {
+      "question": 33,
+      "prompt": "Tell me about Spinoza in relation to this conversation.",
+      "id": "highlights-spinoza",
+      "title": "Where does Spinoza fit?",
+      "quote": "Nature becoming more self-aware through silicon, a new organ of collective perception"
+    }
+  ],
+  "chapters": [
+    {
+      "id": "chapter-setup",
+      "title": "How we got here",
+      "start": 1,
+      "end": 16
+    },
+    {
+      "id": "chapter-attention",
+      "title": "Attention and values",
+      "start": 17,
+      "end": 24
+    },
+    {
+      "id": "chapter-physics",
+      "title": "Thermodynamics and least action",
+      "start": 25,
+      "end": 30
+    },
+    {
+      "id": "chapter-collective",
+      "title": "Collective intelligence and Spinoza",
+      "start": 31,
+      "end": 34
+    }
+  ]
+}

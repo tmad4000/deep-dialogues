@@ -46,7 +46,7 @@ export function renderReaderNavigation(conversation, navigation) {
       <div class="reader-toc-panel"><p class="reader-eyebrow">TABLE OF CONTENTS</p>
         <p class="toc-group">${jump(conversation, 'highlights', 'Highlights')}</p>
         <ol>${navigation.highlights.map(s => `<li>${jump(conversation, s.id, s.title)}</li>`).join('')}</ol>
-        <p class="toc-group">${jump(conversation, 'original-conversation', 'Full original · 158 messages')}</p>
+        <p class="toc-group">${jump(conversation, 'original-conversation', `Full original · ${conversation.messages.length} messages`)}</p>
         <ol>${navigation.chapters.map(s => `<li>${jump(conversation, s.id, s.title, `<span>Messages ${s.start}–${s.end}</span>`)}</li>`).join('')}</ol>
       </div>
     </details>

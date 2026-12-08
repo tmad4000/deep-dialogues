@@ -3,6 +3,7 @@ import { getConversation } from '../lib/store.js';
 import { presentConversation } from '../lib/presentation.js';
 import { appRoute } from '../lib/paths.js';
 import { curationFor, readerLink } from '../lib/curation.js';
+import { thoughtChainFor, renderThoughtChain } from '../lib/thought-chain.js';
 import { renderReaderOverview, pinnedExchangeFor, renderPinnedExchange } from '../lib/reader-overview.js';
 import { attachReaderTools } from '../lib/reader-tools.js';
 import { excerptFor, renderReaderExcerpt } from '../lib/reader-excerpt.js';
@@ -27,7 +28,8 @@ export async function renderReader(container,params,query={},context={}) {
   const curated=curationFor(c);
   const pin=pinnedExchangeFor(c,curated);
   const excerpt=excerptFor(c);
-  const navigation=navigationFor(c,excerpt);
+  const chain=thoughtChainFor(c);
+  const navigation=chain ? { chapters: chain.chapters, highlights: chain.stops } : navigationFor(c,excerpt);
   container.innerHTML=`<article class="reader" id="reader-top">
     <a class="reader-back" href="${appRoute('/')}">← Gallery</a>
     <header class="reader-header reader-header-integrated"><h1 class="reader-title">${e(c.title)}</h1><div class="reader-meta"><span>${e(c.ai_model||'AI conversation')}</span><span>${c.messages.length} messages</span><span>${e(c.contributor_name||'')}</span></div></header>
@@ -35,6 +37,7 @@ export async function renderReader(container,params,query={},context={}) {
     ${renderReaderNavigation(c,navigation)}
     ${renderPinnedExchange(c,pin)}
     ${renderReaderExcerpt(c,excerpt)}
+    ${renderThoughtChain(c,chain)}
     ${navigation?`<details class="reader-section original-conversation" id="original-conversation"${query.full==='1'?' open':''}><summary><h2>Full original conversation</h2><span>${c.messages.length} messages · ${navigation.chapters.length} chapters</span></summary><div class="chapter-controls"><button type="button" data-chapter-action="expand">Expand all chapters</button><button type="button" data-chapter-action="collapse">Collapse all chapters</button></div>`:''}
     ${pin?`<details class="full-conversation" id="full-conversation"${query.full==='1'?' open':''}><summary>Read the whole conversation <span>${c.messages.length} messages · including the pinned exchange</span></summary>`:''}
     ${renderReaderOverview(c,curated)}
