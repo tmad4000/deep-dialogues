@@ -14,19 +14,18 @@ export function thoughtChainFor(c) {
 
 export function renderThoughtChain(c, chain) {
   if (!chain) return '';
-  return `<section class="reader-section thought-chain" id="highlights">
-    <h2>Highlights</h2>
-    <p class="reader-description">${e(c.description)}</p>
+  return `<details class="reader-section thought-chain" id="highlights" open>
+    <summary><h2>Highlights</h2><span>${chain.stops.length} exchanges</span></summary>
     <a class="source-link" data-reader-jump="chapter-setup" href="${e(sectionLink(c.slug, 'chapter-setup'))}">How we got here · 8 exchanges on models and hardware →</a>
-    ${chain.stops.map(({ id, title, question, prompt, quote }) => {
+    ${chain.stops.map(({ id, question, prompt, quote }) => {
       const answer = c.messages[question];
-      return `<section class="chain-stop" id="${e(id)}"><h3>${e(title)}</h3>
-        <p class="reader-eyebrow">${e(c.contributor_name || 'Human')}</p><p>${e(prompt)}</p>
+      return `<section class="chain-stop" id="${e(id)}"><p class="reader-eyebrow">${e(c.contributor_name || 'Human')}</p>
+        <h3>${e(prompt)}</h3>
         <figure class="highlight-card"><figcaption>${e(answer.model || c.ai_model)} · excerpt</figcaption><blockquote>${e(quote)}</blockquote></figure>
         <details class="pinned-turn"><summary>Expand this exchange</summary>
           <div class="message-body chain-answer">${safeHTML(answer.content)}</div>
           <a class="source-link" href="${e(readerLink(c.slug, 'message-' + question))}">Read in original context →</a>
         </details></section>`;
     }).join('')}
-  </section>`;
+  </details>`;
 }

@@ -1476,8 +1476,6 @@ mark.shared-highlight {background:var(--accent-ai-soft);box-shadow:0 2px 0 var(-
 .app-stamp:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .app-stamp[data-exact="1"] { white-space: normal; }
 
-.thought-chain { padding-top: 24px; }
 .chain-stop { margin-top: 2.5rem; scroll-margin-top: 136px; }
 .chain-stop h3 { font: 600 1.35rem/1.4 var(--font-ui); margin-bottom: 1rem; }
-.chain-stop > p:not(.reader-eyebrow) { font: 400 1.05rem/1.6 var(--font-body); }
 .chain-answer { white-space: pre-wrap; overflow-wrap: anywhere; }

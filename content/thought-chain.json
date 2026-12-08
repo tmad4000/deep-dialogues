@@ -6,36 +6,43 @@
       "question": 17,
       "prompt": "I'm wondering if we wanted to ask a model to look at its own thought process or, more importantly, be able to notice when a thought is forming and is on the edge of awareness. Then let it go and go to the next thought that emerges. What level of control do we need? Would a normal open-weight model work, or do we need fully open source",
       "id": "highlights-attention",
-      "title": "Can an AI let a thought go?",
-      "quote": "Neither of those requires the original training dataset or pretraining scripts; they only require access to the model weights and internal activations during inference."
+      "title": "What level of control do we need?",
+      "quote": "When an LLM generates text, it doesn't just jump straight to a word. Across dozens of internal layers, concepts build up as mathematical patterns (activations) before the final token is chosen:"
     },
     {
       "question": 19,
       "prompt": "As a human, when I'm prompted to do this and do it for some time, it sometimes helps me align more deeply with my value function instead of just jumping into replying or acting. I'm wondering if the same can be true for AI.",
       "id": "highlights-values",
-      "title": "What guides the next thought?",
-      "quote": "An explicit value anchor (a clear set of principles or reward signals that defines what makes the next emerging thought better than the last)."
+      "title": "I'm wondering if the same can be true for AI.",
+      "quote": "An AI doesn't have an innate, biological conscience waiting underneath the noise. If you simply strip away its initial thoughts without giving it a clear value framework (via system prompts, Constitutional AI rules, or RL value training), it won't automatically become wiser—it will just drift toward whatever statistical average sits beneath the surface."
     },
     {
       "question": 23,
       "prompt": "guided reflective exercise",
       "id": "highlights-practice",
-      "title": "What would I care about if nobody knew?",
-      "quote": "If nobody would ever know what I did—no praise, no criticism, no social score—what would I still care deeply about doing?"
+      "title": "guided reflective exercise",
+      "quote": "Values only become real when two good things collide. Look at the themes emerging from Steps 1 and 2, and test them against three classic tensions. In each pair, which one hurts more to give up?"
+    },
+    {
+      "question": 25,
+      "prompt": "Do we have a sense of what the universe is thermodynamically wanting?",
+      "id": "highlights-universe",
+      "title": "Do we have a sense of what the universe is thermodynamically wanting?",
+      "quote": "If the universe just wants to spread out energy, why did it build galaxies, ecosystems, brains, and AI instead of staying a uniform soup?"
     },
     {
       "question": 31,
       "prompt": "How about we, not just as humans, but as a human-AI and collective system and social system, all the things considered at once?",
       "id": "highlights-society",
-      "title": "Could a society pause before it reacts?",
-      "quote": "Design transparent, high-trust rules where helping the whole is the easiest path for the individual."
+      "title": "all the things considered at once?",
+      "quote": "Just as pausing before speaking stops an individual from reacting out of fear, embedding reflective AI layers into communication, governance, and markets can surface hidden assumptions, translate across conflicting worldviews, and let knee-jerk outrage dissolve before it escalates into institutional conflict."
     },
     {
       "question": 33,
       "prompt": "Tell me about Spinoza in relation to this conversation.",
       "id": "highlights-spinoza",
-      "title": "Where does Spinoza fit?",
-      "quote": "Nature becoming more self-aware through silicon, a new organ of collective perception"
+      "title": "Tell me about Spinoza in relation to this conversation.",
+      "quote": "When you notice an impulse forming on the edge of awareness, name it clearly without fighting or obeying it, it loses its compulsive grip and dissolves—freeing your conatus to flow along its natural, unforced trajectory (your Lagrangian geodesic)."
     }
   ],
   "chapters": [
