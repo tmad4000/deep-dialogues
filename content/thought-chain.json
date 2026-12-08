@@ -50,7 +50,19 @@
       "id": "chapter-setup",
       "title": "How we got here",
       "start": 1,
-      "end": 16
+      "end": 16,
+      "detours": [
+        {
+          "start": 3,
+          "end": 10,
+          "label": "Model comparisons and benchmarks"
+        },
+        {
+          "start": 11,
+          "end": 16,
+          "label": "Mac hardware and cloud pricing"
+        }
+      ]
     },
     {
       "id": "chapter-attention",

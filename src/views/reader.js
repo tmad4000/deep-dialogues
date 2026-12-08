@@ -38,7 +38,7 @@ export async function renderReader(container,params,query={},context={}) {
     ${renderPinnedExchange(c,pin)}
     ${renderReaderExcerpt(c,excerpt)}
     ${renderThoughtChain(c,chain)}
-    ${navigation?`<details class="reader-section original-conversation" id="original-conversation"${query.full==='1'?' open':''}><summary><h2>Full original conversation</h2><span>${c.messages.length} messages · ${navigation.chapters.length} chapters</span></summary><div class="chapter-controls"><button type="button" data-chapter-action="expand">Expand all chapters</button><button type="button" data-chapter-action="collapse">Collapse all chapters</button></div>`:''}
+    ${navigation?`<details class="reader-section original-conversation" id="original-conversation"${chain || query.full==='1'?' open':''}><summary><h2>Full original conversation</h2><span>${c.messages.length} messages · ${navigation.chapters.length} chapters</span></summary><div class="chapter-controls">${chain ? `<label class="detour-filter"><input type="checkbox" id="hide-detours" aria-controls="conversation-flow"${query.full==='1'?'':' checked'}> Hide detours</label>` : ''}<button type="button" data-chapter-action="expand">Expand all chapters</button><button type="button" data-chapter-action="collapse">Collapse all chapters</button></div>`:''}
     ${pin?`<details class="full-conversation" id="full-conversation"${query.full==='1'?' open':''}><summary>Read the whole conversation <span>${c.messages.length} messages · including the pinned exchange</span></summary>`:''}
     ${renderReaderOverview(c,curated)}
     ${curated?`<details class="highlight-reel" open><summary>Highlights <span>Passages from the original dialogue</span></summary>${curated.highlights.map(h=>`<figure class="highlight-card"><figcaption>${e(h.label)}</figcaption><blockquote><a href="${e(readerLink(c.slug,h.target,h.quote))}">“${e(h.quote)}”</a></blockquote><a class="source-link" href="${e(readerLink(c.slug,h.target,h.quote))}">Go to passage →</a></figure>`).join('')}</details>`:''}
@@ -46,8 +46,8 @@ export async function renderReader(container,params,query={},context={}) {
     <p id="reader-status" role="status" aria-live="polite" class="reader-status"></p>
     <details class="saved-passages"><summary>Saved passages <span id="saved-count">0</span></summary><p class="editorial-note">Bookmarks and highlights are saved only in this browser. Copy a passage link to share it or open it on another device.</p><ul id="saved-items"></ul></details>
     ${c.commentary?`<details class="source-notes"><summary>About the source and transcription</summary><div>${safeHTML(c.commentary)}</div></details>`:''}
-    <h2 class="transcript-title">The original conversation${curated ? (curated.slug === 'ai-data-centers' ? ' · with Codex’s later review' : ' · with Astra’s later response') : ''}</h2>
-    <div id="conversation-flow" class="conversation-flow">${renderTranscript(c,navigation,query.full==='1')}</div>
+    ${!chain ? `<h2 class="transcript-title">The original conversation${curated ? (curated.slug === 'ai-data-centers' ? ' · with Codex’s later review' : ' · with Astra’s later response') : ''}</h2>` : ''}
+    <div id="conversation-flow" class="conversation-flow">${renderTranscript(c,navigation,Boolean(chain) || query.full==='1',Boolean(chain) && query.full!=='1')}</div>
     <footer class="reader-footer">${c.original_url?`<a href="${safeURL(c.original_url)}" target="_blank" rel="noopener noreferrer">View original conversation ↗</a>`:''}</footer>
     ${pin?'</details>':''}
     ${navigation?'</details>':''}

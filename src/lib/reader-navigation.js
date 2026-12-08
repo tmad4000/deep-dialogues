@@ -54,7 +54,7 @@ export function renderReaderNavigation(conversation, navigation) {
   </nav>`;
 }
 
-export function renderTranscript(conversation, navigation, expanded = false) {
+export function renderTranscript(conversation, navigation, expanded = false, hideDetours = false) {
   const message = (msg, i) => {
     const human = ['human', 'user'].includes(msg.role);
     const label = human ? 'Human' : msg.role === 'system' ? 'System' : msg.model || conversation.ai_model || 'AI';
@@ -62,9 +62,23 @@ export function renderTranscript(conversation, navigation, expanded = false) {
     return `<section class="message ${human ? 'message-human' : 'message-ai'}" aria-label="Message ${i + 1}, ${e(label)}"><div class="message-heading"><div class="message-label">${e(label)} <span>· ${i + 1}</span></div><div class="message-actions"><button type="button" data-copy-target="${id}" aria-label="Copy link to message ${i + 1}">Link</button><button type="button" data-bookmark="${id}" aria-pressed="false" aria-label="Bookmark message ${i + 1}">Bookmark</button></div></div><div class="message-body">${safeHTML(msg.content)}</div></section>`;
   };
   if (!navigation) return conversation.messages.map(message).join('');
+  const messages = (start, end) => conversation.messages.slice(start - 1, end)
+    .map((msg, i) => message(msg, start - 1 + i)).join('');
+  function chapterBody(chapter) {
+    let start = chapter.start;
+    let html = '';
+    for (const gap of chapter.detours || []) {
+      html += messages(start, gap.start - 1);
+      html += `<details class="transcript-detour"${hideDetours ? '' : ' open'}>
+        <summary><span aria-hidden="true">…</span> ${e(gap.label)} · messages ${gap.start}–${gap.end}</summary>
+        ${messages(gap.start, gap.end)}</details>`;
+      start = gap.end + 1;
+    }
+    return html + messages(start, chapter.end);
+  }
   return navigation.chapters.map(chapter => `<details class="dialogue-chapter" id="${chapter.id}"${expanded ? ' open' : ''}>
     <summary><h3>${e(chapter.title)}</h3><span>Messages ${chapter.start}–${chapter.end}</span></summary>
-    ${conversation.messages.slice(chapter.start - 1, chapter.end).map((msg, i) => message(msg, chapter.start - 1 + i)).join('')}
+    ${chapterBody(chapter)}
   </details>`).join('');
 }
 
@@ -126,10 +140,16 @@ export function attachReaderNavigation(container, query = {}) {
       contents.open = false; contents.querySelector('summary').focus();
     }
   }
+  const filter = container.querySelector('#hide-detours');
+  function applyFilter() {
+    container.querySelectorAll('.transcript-detour').forEach(gap => { gap.open = !filter.checked; });
+  }
+  filter?.addEventListener('change', applyFilter);
   container.addEventListener('click', click);
   container.addEventListener('keydown', keydown);
   if (query.section && !query.at) show(query.section);
   return () => {
+    filter?.removeEventListener('change', applyFilter);
     container.removeEventListener('click', click); container.removeEventListener('keydown', keydown);
     if (contents) {
       contents.removeEventListener('toggle', fitContents);
