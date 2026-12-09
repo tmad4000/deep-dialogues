@@ -10,6 +10,7 @@ export async function loadSession(force = false) {
   try {
     const response = await fetch(`${apiBase}/api/me`, { credentials: 'same-origin' });
     current = response.ok ? await response.json() : { signInAvailable: false, user: null };
+    if (current.user) { try { sessionStorage.removeItem(checkKey); } catch {} }
   } catch { current = { signInAvailable: false, user: null }; }
   return current;
 }
@@ -29,7 +30,40 @@ export async function account(path, { method = 'GET', body } = {}) {
   return result;
 }
 
-export async function signOut() {
+const checkKey = 'dd_silent_attempt';
+let checkedThisPage = false;
+export function trySilentSignIn() {
+  try {
+    if (window.top !== window || checkedThisPage) return;
+    checkedThisPage = true;
+    const previous = sessionStorage.getItem(checkKey);
+    if (previous === 'local') return;
+    if (previous) {
+      sessionStorage.removeItem(checkKey);
+      return;
+    }
+    sessionStorage.setItem(checkKey,'1');
+    location.replace(signInHref() + '&mode=silent');
+  } catch { /* The public reader works with storage disabled. */ }
+}
+
+export async function signOut(localOnly = false) {
+  try { sessionStorage.setItem(checkKey,localOnly ? 'local' : '1'); } catch {}
+  const marker = current?.logoutMarker;
+  if (!localOnly) {
+    const response = await fetch(apiBase+'/auth/logout/everywhere',{
+      method:'POST',credentials:'same-origin',
+      headers:{'X-Requested-With':'deep-dialogues','X-Logout-Session':marker || ''},
+    });
+    if (!response.ok) throw Error('Sign-out failed. Refresh to check your account.');
+    current = null;
+    if (response.status !== 204) {
+      const {confirmAt} = await response.json();
+      location.assign(confirmAt);
+      return true;
+    }
+    return false;
+  }
   await account('/auth/logout', { method: 'POST' });
   current = null;
 }

@@ -20,14 +20,17 @@ function idToken(claims) {
 function fakeIssuer() {
   const issued = [];
   let next = null;
+  let active = true;
   const fetchImpl = async (url, init = {}) => {
     const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    if (url === `${ISSUER}/.well-known/openid-configuration`) return json({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/oauth2/authorize`, token_endpoint: `${ISSUER}/oauth2/token`, jwks_uri: `${ISSUER}/jwks` });
+    if (url === `${ISSUER}/.well-known/openid-configuration`) return json({ issuer: ISSUER, authorization_endpoint: `${ISSUER}/oauth2/authorize`, token_endpoint: `${ISSUER}/oauth2/token`, end_session_endpoint: `${ISSUER}/oauth2/end-session`, jwks_uri: `${ISSUER}/jwks` });
+    if (url === `${ISSUER}/oauth2/session-status`) return json({active});
+    if (String(url).startsWith(ISSUER+'/oauth2/end-session?')) { active=false;return json({}); }
     if (url === `${ISSUER}/jwks`) return json({ keys: [jwk] });
     if (url === `${ISSUER}/oauth2/token`) {
       const form = new URLSearchParams(init.body);
       issued.push({ form, authorization: init.headers.Authorization });
-      return json({ access_token: 'unused', id_token: idToken(next(form)) });
+      return json({ ideaflow_session_receipt:'a'.repeat(43), access_token: 'unused', id_token: idToken(next(form)) });
     }
     return new Response('not found', { status: 404 });
   };
@@ -222,4 +225,33 @@ test('review responds before Noos synchronization finishes', async () => {
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(finished, true);
   } finally { release(); await ctx.close(); }
+});
+
+test('silent entry returns a guest to the original reader, and switching requests the chooser', async () => {
+  const ctx=await startApp();
+  try {
+    for (const [mode,prompt] of [['silent','none'],['switch','select_account']]) {
+      const login=await fetch(ctx.url+'/auth/login?mode='+mode+'&return=/read/demo',{redirect:'manual'});
+      const target=new URL(login.headers.get('location'));
+      assert.equal(target.searchParams.get('prompt'),prompt);
+      if (mode==='silent') {
+        const callback=await fetch(ctx.url+'/auth/callback?error=login_required&state='+target.searchParams.get('state'),{
+          redirect:'manual',headers:{cookie:cookieValue(login,'dd_oidc')}});
+        assert.equal(callback.headers.get('location'),'/read/demo');
+        assert.equal(cookieValue(callback,'dd_session'),undefined);
+      }
+    }
+  } finally {await ctx.close();}
+});
+
+test('ID logout ends other receipt-bound requests and a stale account menu cannot sign out the replacement',async()=>{
+  const ctx=await startApp();
+  try {
+    const a=await signIn(ctx,{sub:'a',sid:'first',name:'A'}),b=await signIn(ctx,{sub:'a',sid:'first',name:'A'});
+    const marker=(await (await fetch(ctx.url+'/api/me',{headers:{cookie:a.session}})).json()).logoutMarker;
+    const end=session=>fetch(ctx.url+'/auth/logout/everywhere',{method:'POST',headers:write(session,{'X-Logout-Session':marker})});
+    assert.equal((await end(b.session)).status,409);
+    assert.equal((await end(a.session)).status,204);
+    assert.equal((await fetch(ctx.url+'/api/my/submissions',{headers:{cookie:b.session}})).status,401);
+  } finally {await ctx.close();}
 });
