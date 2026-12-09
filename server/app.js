@@ -34,6 +34,7 @@ export function createApp(store, root, { authConfig = authConfigFromEnv(), auth 
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
   });
+  if (auth.checkSession) app.use('/api',auth.checkSession);
   const submissions = new Map();
   app.post('/api/conversations', (req, res, next) => {
     const now = Date.now();
@@ -69,12 +70,13 @@ export function createApp(store, root, { authConfig = authConfigFromEnv(), auth 
 
   app.get('/auth/login', asyncRoute(auth.login));
   app.get('/auth/callback', asyncRoute(auth.callback));
+  if (auth.logoutEverywhere) app.post('/auth/logout/everywhere',requireSameOrigin(authConfig),asyncRoute(auth.logoutEverywhere));
   app.post('/auth/logout', requireSameOrigin(authConfig), auth.logout);
 
   app.use(['/api/my', '/api/admin'], requireSameOrigin(authConfig));
   app.get('/api/me', async (req, res) => {
     const user = await auth.currentUser(req);
-    res.json({ signInAvailable: authConfig.enabled, user: user && { name: user.name, email: user.email, admin: user.admin } });
+    res.json({ signInAvailable: authConfig.enabled, ...(user && auth.logoutMarker && {logoutMarker:auth.logoutMarker(req)}), user: user && { name: user.name, email: user.email, admin: user.admin } });
   });
   app.get('/api/my/submissions', signedIn, async (req, res) => res.json((await store.bySubmitter(req.user.sub)).map(ownView)));
   app.get('/api/my/submissions/:slug', signedIn, async (req, res) => {
