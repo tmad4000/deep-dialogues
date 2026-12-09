@@ -14,6 +14,8 @@ const insert = 'INSERT INTO dialogues.conversations(id,slug,status,featured,crea
 
 export function postgresStore(connectionString) {
   const pool = new Pool({connectionString, max: 6, statement_timeout: 10000});
+  // A separate one-client pool keeps remote ordering locks out of the request pool.
+  const syncLocks = new Pool({connectionString,max:1});
   async function write(fn) {
     const c = await pool.connect();
     try {
@@ -39,7 +41,7 @@ export function postgresStore(connectionString) {
       .map(({document,siblings}) => publicDocument(document, s => siblings.includes(s)));
   }
   return {
-    engine:'postgres', close:()=>pool.end(), health:()=>pool.query('SELECT 1'),
+    engine:'postgres', close:()=>Promise.all([pool.end(),syncLocks.end()]), health:()=>pool.query('SELECT 1'),
     sessions:{
       async create(vals) {
         await pool.query('DELETE FROM dialogues.sessions WHERE expires_at<$1',[vals[5]]);
@@ -114,6 +116,41 @@ export function postgresStore(connectionString) {
         }
         return result;
       });
+    },
+    async withSyncLock(slug, fn) {
+      const client=await syncLocks.connect();
+      let locked=false;
+      try {
+        await client.query("SELECT pg_advisory_lock(hashtextextended('dialogues.sync.'||$1,0))",[slug]);
+        locked=true;
+        return await fn();
+      } finally {
+        try {
+          if(locked) await client.query("SELECT pg_advisory_unlock(hashtextextended('dialogues.sync.'||$1,0))",[slug]);
+          client.release();
+        } catch(error){client.release(true);throw error;}
+      }
+    },
+    async syncPublic(slug) {return (await published(slug))[0] || null;},
+    async rememberRemote(slug,id) {
+      await pool.query('UPDATE dialogues.noos_sync SET node_id=$2 WHERE slug=$1 AND node_id IS NULL',[slug,id]);
+    },
+    async saveSync(slug,known,row) {
+      const args=[slug,row.node_id??null,row.digest??null,row.state,row.error??null,new Date().toISOString()];
+      if (!known) {
+        return (await pool.query('INSERT INTO dialogues.noos_sync(slug,node_id,digest,state,error,updated_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',args)).rowCount===1;
+      }
+      // Comparing the durable moderation generation prevents stale acknowledgements from
+      // clearing a withdrawal queued while the remote call was in flight.
+      return (await pool.query(`UPDATE dialogues.noos_sync SET node_id=coalesce($2,node_id),digest=$3,state=$4,error=$5,updated_at=$6
+        WHERE slug=$1 AND digest IS NOT DISTINCT FROM $7 AND state=$8 AND updated_at=$9`,[...args,known.digest,known.state,known.updated_at])).rowCount===1;
+    },
+    async syncSlugsFor(retry) {
+      const rows=await pool.query(`SELECT c.slug FROM dialogues.conversations c LEFT JOIN dialogues.noos_sync n USING (slug)
+        WHERE (c.status='published' AND (NOT $1 OR n.state IS DISTINCT FROM 'synced')) OR (c.status<>'published' AND n.state='synced')
+        UNION SELECT slug FROM dialogues.noos_sync WHERE slug<>'__collection__' AND (NOT $1 OR state IN ('pending','error'))
+        ORDER BY 1`,[retry]);
+      return rows.rows.map(r=>r.slug);
     },
     async syncStatus(slug) {
       return (await pool.query('SELECT node_id,digest,state,error,updated_at FROM dialogues.noos_sync WHERE slug=$1',[slug])).rows[0] || null;

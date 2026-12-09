@@ -6,10 +6,12 @@ import { createNoosSync, noosConfigFromEnv } from './noos.js';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const postgres = process.env.DIALOGUES_STORE === 'postgres';
-if (postgres && (!process.env.DIALOGUES_DATABASE_URL || process.env.NOOS_API_KEY || process.env.NOOS_API_URL))
-  throw new Error('PostgreSQL rehearsal requires a database and disabled outbound Noos sync');
+const config = noosConfigFromEnv();
+if (postgres && !process.env.DIALOGUES_DATABASE_URL) throw new Error('DIALOGUES_DATABASE_URL required');
+if (postgres && (config.enabled || process.env.DIALOGUES_PG_NOOS_SYNC === '1') &&
+    !(config.enabled && process.env.DIALOGUES_PG_NOOS_SYNC === '1')) throw new Error('Configure PostgreSQL sync and its destination together');
 const store = postgres ? (await import('./pg-store.js')).postgresStore(process.env.DIALOGUES_DATABASE_URL) : openStore(process.env.DIALOGUES_DB || join(root, 'data', 'dialogues.sqlite'));
-const noos = postgres ? {enabled:false, status:slug=>store.syncStatus(slug)} : createNoosSync(store, noosConfigFromEnv());
+const noos = createNoosSync(store, config);
 const server = createApp(store, root, { noos }).listen(Number(process.env.API_PORT || 7845), process.env.API_HOST || '127.0.0.1', () => {
   console.log('Deep Dialogues ready');
   // Reconcile published dialogues with Noos in the background; serving never waits on Noos.

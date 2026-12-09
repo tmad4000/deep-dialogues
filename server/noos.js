@@ -50,10 +50,22 @@ export function nodePayload(row, publicOrigin) {
 }
 
 export function createNoosSync(store, config, { fetchImpl = fetch } = {}) {
-  const get = slug => store.db.prepare('SELECT node_id, digest, state, error, updated_at FROM noos_sync WHERE slug = ?').get(slug) || null;
+  const get = store.syncStatus || (slug => store.db.prepare('SELECT node_id, digest, state, error, updated_at FROM noos_sync WHERE slug = ?').get(slug) || null);
   const record = (slug, fields) => store.db.prepare(`INSERT INTO noos_sync (slug, node_id, digest, state, error, updated_at) VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(slug) DO UPDATE SET node_id = excluded.node_id, digest = excluded.digest, state = excluded.state, error = excluded.error, updated_at = excluded.updated_at`)
     .run(slug, fields.node_id ?? null, fields.digest ?? null, fields.state, fields.error ?? null, new Date().toISOString());
+
+  async function save(slug, known, fields) {
+    if (store.saveSync) return store.saveSync(slug, known, fields);
+    if (JSON.stringify(get(slug)) !== JSON.stringify(known)) return false;
+    record(slug, fields);
+    return true;
+  }
+  async function remember(slug, nodeId) {
+    if (!nodeId) return;
+    if (store.rememberRemote) return store.rememberRemote(slug,nodeId);
+    store.db.prepare('UPDATE noos_sync SET node_id = ? WHERE slug = ? AND node_id IS NULL').run(nodeId,slug);
+  }
 
   async function api(method, path, body) {
     const response = await fetchImpl(`${config.baseUrl}${path}`, {
@@ -73,7 +85,7 @@ export function createNoosSync(store, config, { fetchImpl = fetch } = {}) {
   }
 
   async function ensureCollection() {
-    const known = get(COLLECTION);
+    const known = await get(COLLECTION);
     if (known?.node_id) return known.node_id;
     const uri = `${config.publicOrigin}/`;
     let id = await findByExternalUri(uri);
@@ -85,23 +97,28 @@ export function createNoosSync(store, config, { fetchImpl = fetch } = {}) {
       });
       id = created.id || created.node?.id;
     }
-    record(COLLECTION, { node_id: id, state: 'synced' });
+    await save(COLLECTION, known, { node_id: id, state: 'synced' });
     return id;
   }
 
   const locks = new Map();
 
-  function desired(slug) {
-    const row = store.readRaw(slug);
-    const isPublic = row?.status === 'published';
-    const payload = isPublic ? nodePayload(publicDocument(row, store.isPublic), config.publicOrigin) : { visibility: 'private' };
+  async function desired(slug) {
+    let doc;
+    if (store.syncPublic) doc = await store.syncPublic(slug);
+    else {
+      const row = store.readRaw(slug);
+      if (row?.status === 'published') doc = publicDocument(row,store.isPublic);
+    }
+    const isPublic = Boolean(doc);
+    const payload = isPublic ? nodePayload(doc,config.publicOrigin) : {visibility:'private'};
     return { isPublic, payload, digest: createHash('sha256').update(JSON.stringify(payload)).digest('hex') };
   }
 
   async function reconcile(slug) {
     while (true) {
-      const { isPublic, payload, digest } = desired(slug);
-      const known = get(slug);
+      const known = await get(slug);
+      const { isPublic, payload, digest } = await desired(slug);
       if (known?.digest === digest && (known.state === (isPublic ? 'synced' : 'hidden') || (!isPublic && known.state === 'skipped'))) return { slug, state: known.state, node_id: known.node_id };
       let nodeId = known?.node_id;
       try {
@@ -115,19 +132,17 @@ export function createNoosSync(store, config, { fetchImpl = fetch } = {}) {
           const { type, externalUri, sourceType, sourceId, sourceUrl, sourceAuthorName, sourceTimestamp, idempotencyKey, ...update } = payload;
           await api('PUT', `/api/nodes/${encodeURIComponent(nodeId)}`, update);
         }
-        if (JSON.stringify(get(slug)) !== JSON.stringify(known)) {
-          if (nodeId) store.db.prepare('UPDATE noos_sync SET node_id = ? WHERE slug = ?').run(nodeId, slug);
-          continue;
-        }
         const state = isPublic ? 'synced' : nodeId ? 'hidden' : 'skipped';
-        record(slug, { node_id: nodeId, digest, state });
-        if (desired(slug).digest === digest) return { slug, state, node_id: nodeId };
-      } catch (error) {
-        if (JSON.stringify(get(slug)) !== JSON.stringify(known)) {
-          if (nodeId) store.db.prepare('UPDATE noos_sync SET node_id = ? WHERE slug = ?').run(nodeId, slug);
+        if (!await save(slug, known, {node_id:nodeId,digest,state})) {
+          await remember(slug,nodeId);
           continue;
         }
-        record(slug, { node_id: nodeId, digest: null, state: 'error', error: error.message.slice(0, 300) });
+        if ((await desired(slug)).digest === digest) return {slug,state,node_id:nodeId};
+      } catch (error) {
+        if (!await save(slug, known, {node_id:nodeId,digest:null,state:'error',error:error.message.slice(0,300)})) {
+          await remember(slug,nodeId);
+          continue;
+        }
         console.error('Noos sync failed:', slug, error.message);
         return { slug, state: 'error', error: error.message };
       }
@@ -136,7 +151,7 @@ export function createNoosSync(store, config, { fetchImpl = fetch } = {}) {
 
   function syncOne(slug) {
     const previous = locks.get(slug) || Promise.resolve();
-    const current = previous.catch(() => {}).then(() => reconcile(slug));
+    const current = previous.catch(() => {}).then(() => store.withSyncLock ? store.withSyncLock(slug,()=>reconcile(slug)) : reconcile(slug));
     locks.set(slug, current);
     current.finally(() => { if (locks.get(slug) === current) locks.delete(slug); }).catch(() => {});
     return current;
@@ -151,12 +166,14 @@ export function createNoosSync(store, config, { fetchImpl = fetch } = {}) {
 
   // Reconcile every published row plus anything Noos already knows about (for unpublished rows).
   async function syncAll() {
+    if (store.syncSlugsFor) return syncSlugs(await store.syncSlugsFor(false));
     const slugs = new Set(store.db.prepare("SELECT slug FROM conversations WHERE status = 'published'").all().map(r => r.slug));
     for (const { slug } of store.db.prepare('SELECT slug FROM noos_sync WHERE slug != ?').all(COLLECTION)) slugs.add(slug);
     return syncSlugs([...slugs]);
   }
 
   async function syncRetry() {
+    if (store.syncSlugsFor) return syncSlugs(await store.syncSlugsFor(true));
     const rows = store.db.prepare(`SELECT c.slug FROM conversations c LEFT JOIN noos_sync n ON n.slug = c.slug
       WHERE n.state IN ('pending', 'error') OR (c.status = 'published' AND (n.slug IS NULL OR n.state != 'synced'))
         OR (c.status != 'published' AND n.state = 'synced')
