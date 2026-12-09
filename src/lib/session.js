@@ -31,16 +31,24 @@ export async function account(path, { method = 'GET', body } = {}) {
 }
 
 const checkKey = 'dd_silent_attempt';
+let checkedThisPage = false;
 export function trySilentSignIn() {
   try {
-    if (window.top !== window || sessionStorage.getItem(checkKey)) return;
+    if (window.top !== window || checkedThisPage) return;
+    checkedThisPage = true;
+    const previous = sessionStorage.getItem(checkKey);
+    if (previous === 'local') return;
+    if (previous) {
+      sessionStorage.removeItem(checkKey);
+      return;
+    }
     sessionStorage.setItem(checkKey,'1');
     location.replace(signInHref() + '&mode=silent');
   } catch { /* The public reader works with storage disabled. */ }
 }
 
 export async function signOut(localOnly = false) {
-  try { sessionStorage.setItem(checkKey,'1'); } catch {}
+  try { sessionStorage.setItem(checkKey,localOnly ? 'local' : '1'); } catch {}
   const marker = current?.logoutMarker;
   if (!localOnly) {
     const response = await fetch(apiBase+'/auth/logout/everywhere',{
