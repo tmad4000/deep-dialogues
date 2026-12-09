@@ -19,6 +19,7 @@ export function authConfigFromEnv(env = process.env) {
   const list = value => (value || '').split(',').map(v => v.trim()).filter(Boolean);
   return {
     enabled: !!(clientId && clientSecret),
+    requireReceipt: env.IDEAFLOW_REQUIRE_SESSION_STATUS === '1',
     issuer, clientId, clientSecret, publicOrigin,
     redirectUri: env.IDEAFLOW_REDIRECT_URI || `${publicOrigin}/auth/callback`,
     adminSubs: list(env.DD_ADMIN_SUBS),
@@ -116,6 +117,32 @@ export function createAuth(store, config, { fetchImpl = fetch, now = () => Date.
     return !!(user.email_verified && user.email && config.adminEmails.includes(user.email.toLowerCase()));
   }
 
+  function sessionKey(req) {
+    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    return token ? b64url(sha256(token)) : null;
+  }
+  const binding = key => key && stmt('binding','SELECT receipt, id_token FROM issuer_sessions WHERE id_hash=?').get(key);
+  async function checkSession(req, res, next) {
+    const key = sessionKey(req);
+    if (!key) return next();
+    const row = binding(key);
+    if (row?.receipt) {
+      try {
+        const response = await fetchImpl(config.issuer + '/oauth2/session-status', {
+          method: 'POST', redirect:'error', signal:AbortSignal.timeout(3000),
+          headers:{'Content-Type':'application/json'}, body:JSON.stringify({client_id:config.clientId,receipt:row.receipt}),
+        });
+        if (!response.ok) throw Error();
+        const {active} = await response.json();
+        if (typeof active !== 'boolean') throw Error();
+        if (active) return next();
+      } catch { return res.status(503).json({error:'Ideaflow ID is temporarily unavailable'}); }
+    } else if (!config.requireReceipt) return next();
+    deleteSession.run(key);
+    res.append('Set-Cookie',cookie(SESSION_COOKIE,'',{maxAge:0,secure:config.secureCookies}));
+    return next();
+  }
+
   function currentUser(req) {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     if (!token) return null;
@@ -130,11 +157,13 @@ export function createAuth(store, config, { fetchImpl = fetch, now = () => Date.
     if (!config.enabled) return res.status(503).type('text').send('Sign-in is not configured');
     const d = await getDiscovery();
     const state = random(), nonce = random(), verifier = random(48);
+    const prompt = req.query.mode === 'silent' ? 'none' : req.query.mode === 'switch' ? 'select_account' : undefined;
     const returnTo = safeReturnPath(req.query.return);
-    res.append('Set-Cookie', cookie(FLOW_COOKIE, JSON.stringify({ state, nonce, verifier, returnTo }), { maxAge: FLOW_MINUTES * 60, secure: config.secureCookies, path: '/auth' }));
+    res.append('Set-Cookie', cookie(FLOW_COOKIE, JSON.stringify({ state, nonce, verifier, returnTo, prompt }), { maxAge: FLOW_MINUTES * 60, secure: config.secureCookies, path: '/auth' }));
     const url = new URL(d.authorization_endpoint);
     url.search = new URLSearchParams({
       response_type: 'code', client_id: config.clientId, redirect_uri: config.redirectUri,
+      ...(prompt && {prompt}),
       scope: 'openid profile email', state, nonce,
       code_challenge: b64url(sha256(verifier)), code_challenge_method: 'S256',
     }).toString();
@@ -149,6 +178,10 @@ export function createAuth(store, config, { fetchImpl = fetch, now = () => Date.
     try { flow = JSON.parse(parseCookies(req.headers.cookie)[FLOW_COOKIE] || 'null'); } catch { flow = null; }
     const fail = (status, message) => { res.append('Set-Cookie', clearFlow); return res.status(status).type('html').send(`<!doctype html><title>Sign-in failed — Deep Dialogues</title><p>${message}</p><p><a href="/">Back to Deep Dialogues</a></p>`); };
     if (!config.enabled) return fail(503, 'Sign-in is not configured.');
+    if (req.query.error && flow?.prompt === 'none' && flow.state === req.query.state) {
+      res.append('Set-Cookie',clearFlow);
+      return res.redirect(302,safeReturnPath(flow.returnTo));
+    }
     if (req.query.error) return fail(400, 'Sign-in was cancelled or refused.');
     if (!flow || typeof req.query.state !== 'string' || req.query.state !== flow.state || typeof req.query.code !== 'string') return fail(400, 'Sign-in expired. Please try again.');
     if (req.query.iss !== undefined && req.query.iss !== config.issuer) return fail(400, 'Unexpected identity provider.');
@@ -165,6 +198,9 @@ export function createAuth(store, config, { fetchImpl = fetch, now = () => Date.
       if (!response.ok) throw new Error(`Token exchange failed (${response.status})`);
       const tokens = await response.json();
       const claims = await verifyIdToken(tokens.id_token, flow.nonce);
+      const receipt = tokens.ideaflow_session_receipt;
+      if ((receipt != null || config.requireReceipt) && (typeof receipt !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(receipt)))
+        return fail(502,'Ideaflow ID could not confirm this session.');
       const token = random(32);
       const created = new Date(now());
       pruneSessions.run(created.toISOString());
@@ -173,12 +209,45 @@ export function createAuth(store, config, { fetchImpl = fetch, now = () => Date.
         claims.email ? String(claims.email).slice(0, 320) : null, claims.email_verified ? 1 : 0,
         created.toISOString(), new Date(now() + SESSION_DAYS * 86400_000).toISOString());
       res.append('Set-Cookie', clearFlow);
+      stmt('save-binding','INSERT INTO issuer_sessions(id_hash,receipt,id_token) VALUES (?,?,?)')
+        .run(b64url(sha256(token)),receipt ?? null,claims.sid ? tokens.id_token : '');
+      const prior = sessionKey(req);
+      if (prior) deleteSession.run(prior);
       res.append('Set-Cookie', cookie(SESSION_COOKIE, token, { maxAge: SESSION_DAYS * 86400, secure: config.secureCookies }));
       res.redirect(302, safeReturnPath(flow.returnTo));
     } catch (error) {
       console.error('Sign-in failed:', error.message);
       return fail(502, 'Sign-in could not be completed. Please try again.');
     }
+  }
+
+  async function logoutEverywhere(req,res) {
+    const key = sessionKey(req);
+    if (!key || !currentUser(req) || b64url(sha256('logout:'+key)) !== req.headers['x-logout-session'])
+      return res.status(409).json({error:'The account changed. Refresh and try again.'});
+    const row = binding(key);
+    if (row?.id_token) {
+      try {
+        const endpoint = new URL((await getDiscovery()).end_session_endpoint);
+        if (endpoint.origin !== new URL(config.issuer).origin) throw Error();
+        endpoint.searchParams.set('id_token_hint',row.id_token);
+        endpoint.searchParams.set('client_id',config.clientId);
+        const response = await fetchImpl(endpoint,{redirect:'manual',signal:AbortSignal.timeout(3000)});
+        await response.body?.cancel();
+        if (!response.ok) throw Error();
+        if (row.receipt) {
+          const status = await fetchImpl(config.issuer+'/oauth2/session-status',{
+            method:'POST',redirect:'error',signal:AbortSignal.timeout(3000),
+            headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:config.clientId,receipt:row.receipt})
+          });
+          if (!status.ok || (await status.json()).active !== false) throw Error();
+        }
+        return logout(req,res);
+      } catch { /* The displayed ID account can confirm sign-out in the provider UI. */ }
+    }
+    deleteSession.run(key);
+    res.append('Set-Cookie',cookie(SESSION_COOKIE,'',{maxAge:0,secure:config.secureCookies}));
+    return res.json({confirmAt:new URL('/',config.issuer).href});
   }
 
   function logout(req, res) {
@@ -188,7 +257,7 @@ export function createAuth(store, config, { fetchImpl = fetch, now = () => Date.
     res.status(204).end();
   }
 
-  return { login, callback, logout, currentUser, verifyIdToken, isAdmin };
+  return { login, callback, logout, logoutEverywhere, checkSession, logoutMarker: req => b64url(sha256('logout:'+sessionKey(req))), currentUser, verifyIdToken, isAdmin };
 }
 
 // Cookie-authenticated writes must come from this origin's own scripts.

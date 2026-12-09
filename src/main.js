@@ -8,7 +8,7 @@ import { renderContributors } from './views/contributors.js';
 import { renderApi } from './views/api.js';
 import { renderMySubmissions } from './views/my.js';
 import { renderAdmin } from './views/admin.js';
-import { loadSession, signInHref, signOut } from './lib/session.js';
+import { loadSession, signInHref, signOut, trySilentSignIn } from './lib/session.js';
 import { escapeHTML } from './lib/html.js';
 
 // ---- Navigation ----
@@ -71,6 +71,7 @@ async function renderAccount() {
   const session = await loadSession();
   if (!session.signInAvailable && !session.user) { slot.innerHTML = ''; return; }
   if (!session.user) {
+    trySilentSignIn();
     slot.innerHTML = `<a class="nav-link nav-signin" href="${escapeHTML(signInHref())}" id="sign-in-link">Sign in with Ideaflow</a>`;
     // Return to wherever the reader is when they click, not where the page first loaded.
     slot.querySelector('a').addEventListener('click', event => { event.currentTarget.href = signInHref(); });
@@ -78,8 +79,12 @@ async function renderAccount() {
   }
   const name = session.user.name || session.user.email || 'Account';
   slot.innerHTML = `<details class="account-menu"><summary class="nav-link" aria-label="Account: ${escapeHTML(name)}">${escapeHTML(name.split(' ')[0])}</summary><div>
-    <a href="${appRoute('/my')}">My submissions</a>${session.user.admin ? `<a href="${appRoute('/admin')}">Review</a>` : ''}<button type="button" id="sign-out">Sign out</button></div></details>`;
-  slot.querySelector('#sign-out').addEventListener('click', async () => { try { await signOut(); } finally { location.reload(); } });
+    <a href="${appRoute('/my')}">My submissions</a>${session.user.admin ? `<a href="${appRoute('/admin')}">Review</a>` : ''}<a href="${escapeHTML(signInHref())}&amp;mode=switch">Switch account</a><button type="button" id="sign-out">Sign out</button><button type="button" id="sign-out-local">Sign out of just this app</button><span role="status"></span></div></details>`;
+  for (const button of slot.querySelectorAll('button')) button.addEventListener('click', async () => {
+    try {
+      if (!await signOut(button.id === 'sign-out-local')) location.reload();
+    } catch { slot.querySelector('[role=status]').textContent = 'Sign-out could not be confirmed. Refresh to check the account.'; }
+  });
 }
 
 // ---- Routes ----
