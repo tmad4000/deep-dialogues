@@ -116,10 +116,11 @@ export function createAuth(store, config, { fetchImpl = fetch, now = () => Date.
     return !!(user.email_verified && user.email && config.adminEmails.includes(user.email.toLowerCase()));
   }
 
-  function currentUser(req) {
+  async function currentUser(req) {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     if (!token) return null;
-    const row = readSession.get(b64url(sha256(token)));
+    const id = b64url(sha256(token));
+    const row = store.sessions ? await store.sessions.read(id) : readSession.get(id);
     if (!row || Date.parse(row.expires_at) < now()) return null;
     const user = { sub: row.sub, name: row.name || null, email: row.email || null, email_verified: !!row.email_verified };
     return { ...user, admin: isAdmin(user) };
@@ -167,11 +168,12 @@ export function createAuth(store, config, { fetchImpl = fetch, now = () => Date.
       const claims = await verifyIdToken(tokens.id_token, flow.nonce);
       const token = random(32);
       const created = new Date(now());
-      pruneSessions.run(created.toISOString());
-      insertSession.run(b64url(sha256(token)), claims.sub,
+      const values = [b64url(sha256(token)), claims.sub,
         String(claims.name || claims.preferred_username || '').slice(0, 200) || null,
         claims.email ? String(claims.email).slice(0, 320) : null, claims.email_verified ? 1 : 0,
-        created.toISOString(), new Date(now() + SESSION_DAYS * 86400_000).toISOString());
+        created.toISOString(), new Date(now() + SESSION_DAYS * 86400_000).toISOString()];
+      if (store.sessions) await store.sessions.create(values);
+      else { pruneSessions.run(created.toISOString()); insertSession.run(...values); }
       res.append('Set-Cookie', clearFlow);
       res.append('Set-Cookie', cookie(SESSION_COOKIE, token, { maxAge: SESSION_DAYS * 86400, secure: config.secureCookies }));
       res.redirect(302, safeReturnPath(flow.returnTo));
@@ -181,9 +183,13 @@ export function createAuth(store, config, { fetchImpl = fetch, now = () => Date.
     }
   }
 
-  function logout(req, res) {
+  async function logout(req, res) {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
-    if (token) deleteSession.run(b64url(sha256(token)));
+    if (token) {
+      const id = b64url(sha256(token));
+      if (store.sessions) await store.sessions.remove(id);
+      else deleteSession.run(id);
+    }
     res.append('Set-Cookie', cookie(SESSION_COOKIE, '', { maxAge: 0, secure: config.secureCookies }));
     res.status(204).end();
   }

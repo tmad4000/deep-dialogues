@@ -79,13 +79,7 @@ export function openStore(filename) {
         const row = readRaw(slug);
         if (!row || row.submitted_by?.sub !== sub) return { error: 'not_found' };
         if (row.status !== 'pending') return { error: 'not_editable' };
-        const fresh = submissionRow(body);
-        for (const key of EDITABLE) {
-          if (!Object.hasOwn(body, key)) continue;
-          if (body[key] == null || body[key] === '') delete row[key];
-          else row[key] = fresh[key];
-        }
-        row.messages = fresh.messages; row.turn_count = row.messages.length; row.updated_at = new Date().toISOString();
+        applyPendingEdit(row, body);
         writeRaw(row);
         return { row };
       });
@@ -108,54 +102,10 @@ export function openStore(filename) {
           for (const item of slugs) queue.run(item, randomUUID(), now);
           return { rows, syncSlugs: [...slugs] };
         };
-        const reviewed = { by: reviewer, at: now };
-        if (action === 'reject') {
-          if (row.status !== 'pending') return { error: 'not_pending' };
-          Object.assign(row, { status: 'rejected', review: { ...reviewed, action, reason: reason ? String(reason).slice(0, 2000) : undefined } });
-          writeRaw(row); return finish([row]);
-        }
-        if (action === 'unpublish') {
-          if (row.status !== 'published') return { error: 'not_published' };
-          Object.assign(row, { status: 'unpublished', review: { ...reviewed, action } });
-          writeRaw(row); return finish([row]);
-        }
-        if (action !== 'publish' || !['full', 'highlights', 'both'].includes(version)) return { error: 'invalid_action' };
-        if (!['pending', 'published', 'unpublished'].includes(row.status)) return { error: 'not_publishable' };
-        const changed = [], retired = [];
-        let highlightRow;
-        if (version !== 'full') {
-          const picks = [...new Set(highlights)].filter(i => Number.isInteger(i) && i >= 0 && i < row.messages.length).sort((a, b) => a - b);
-          if (!picks.length) return { error: 'highlights_required' };
-          if (picks.length === row.messages.length) return { error: 'highlights_must_be_subset' };
-          const { contributor_name, ai_model, tags, original_url, submitted_by } = row;
-          highlightRow = save({ contributor_name, ai_model, tags, original_url, submitted_by, title: (highlightsTitle && String(highlightsTitle).trim().slice(0, 300)) || `${row.title} · Highlights`,
-            slug: uniqueSlug(`${row.slug.replace(/-highlights(-\d+)?$/, '')}-highlights`.slice(0, 120)),
-            messages: picks.map(i => row.messages[i]), highlight_source_indices: picks, created_at: now }, 'published');
-          if (version === 'highlights') delete highlightRow.original_url;
-          highlightRow.published_at = now;
-          highlightRow.review = { ...reviewed, action, version: 'highlights' };
-        }
-        if (version === 'highlights') {
-          const siblings = db.prepare("SELECT document FROM conversations WHERE status = 'published' AND slug != ? AND json_extract(document, '$.versions.full') = ?").all(row.slug, row.slug);
-          for (const { document } of siblings) {
-            const sibling = JSON.parse(document);
-            Object.assign(sibling, { status: 'superseded', review: { ...reviewed, action, version } });
-            writeRaw(sibling);
-            retired.push(sibling);
-          }
-          // The full transcript stays private; the public highlights do not link to it.
-          highlightRow.versions = { highlights: highlightRow.slug };
-          Object.assign(row, { status: 'superseded', review: { ...reviewed, action, version } });
-          delete row.versions;
-        } else {
-          Object.assign(row, { status: 'published', published_at: row.published_at || now, review: { ...reviewed, action, version } });
-          row.versions = { ...row.versions, full: row.slug, ...(highlightRow ? { highlights: highlightRow.slug } : {}) };
-          if (highlightRow) highlightRow.versions = { full: row.slug, highlights: highlightRow.slug };
-        }
-        writeRaw(row); changed.push(row);
-        if (highlightRow) { writeRaw(highlightRow); changed.push(highlightRow); }
-        changed.push(...retired);
-        return finish(changed);
+        return applyReview(row, {action, version, highlights, highlightsTitle, reviewer, reason}, {
+          now, save, uniqueSlug, finish, writeRaw,
+          publishedSiblings: () => db.prepare("SELECT document FROM conversations WHERE status = 'published' AND slug != ? AND json_extract(document, '$.versions.full') = ?").all(row.slug, row.slug).map(r => JSON.parse(r.document))
+        });
       });
     },
     publish(slug) {
@@ -166,6 +116,66 @@ export function openStore(filename) {
       return row;
     },
   };
+}
+
+export function applyPendingEdit(row, body) {
+  const fresh = submissionRow(body);
+  for (const key of EDITABLE) {
+    if (!Object.hasOwn(body, key)) continue;
+    if (body[key] == null || body[key] === '') delete row[key];
+    else row[key] = fresh[key];
+  }
+  row.messages = fresh.messages; row.turn_count = row.messages.length; row.updated_at = new Date().toISOString();
+}
+
+export function applyReview(row, {action, version = 'full', highlights = [], highlightsTitle, reviewer, reason},
+    {now, save, uniqueSlug, finish, writeRaw, publishedSiblings}) {
+  const reviewed = { by: reviewer, at: now };
+  if (action === 'reject') {
+    if (row.status !== 'pending') return { error: 'not_pending' };
+    Object.assign(row, { status: 'rejected', review: { ...reviewed, action, reason: reason ? String(reason).slice(0, 2000) : undefined } });
+    writeRaw(row); return finish([row]);
+  }
+  if (action === 'unpublish') {
+    if (row.status !== 'published') return { error: 'not_published' };
+    Object.assign(row, { status: 'unpublished', review: { ...reviewed, action } });
+    writeRaw(row); return finish([row]);
+  }
+  if (action !== 'publish' || !['full', 'highlights', 'both'].includes(version)) return { error: 'invalid_action' };
+  if (!['pending', 'published', 'unpublished'].includes(row.status)) return { error: 'not_publishable' };
+  const changed = [], retired = [];
+  let highlightRow;
+  if (version !== 'full') {
+    const picks = [...new Set(highlights)].filter(i => Number.isInteger(i) && i >= 0 && i < row.messages.length).sort((a, b) => a - b);
+    if (!picks.length) return { error: 'highlights_required' };
+    if (picks.length === row.messages.length) return { error: 'highlights_must_be_subset' };
+    const { contributor_name, ai_model, tags, original_url, submitted_by } = row;
+    highlightRow = save({ contributor_name, ai_model, tags, original_url, submitted_by, title: (highlightsTitle && String(highlightsTitle).trim().slice(0, 300)) || `${row.title} · Highlights`,
+      slug: uniqueSlug(`${row.slug.replace(/-highlights(-\d+)?$/, '')}-highlights`.slice(0, 120)),
+      messages: picks.map(i => row.messages[i]), highlight_source_indices: picks, created_at: now }, 'published');
+    if (version === 'highlights') delete highlightRow.original_url;
+    highlightRow.published_at = now;
+    highlightRow.review = { ...reviewed, action, version: 'highlights' };
+  }
+  if (version === 'highlights') {
+    for (const sibling of publishedSiblings()) {
+      Object.assign(sibling, { status: 'superseded', review: { ...reviewed, action, version } });
+      writeRaw(sibling);
+      retired.push(sibling);
+    }
+    // The full transcript stays private; the public highlights do not link to it.
+    highlightRow.versions = { highlights: highlightRow.slug };
+    Object.assign(row, { status: 'superseded', review: { ...reviewed, action, version } });
+    delete row.versions;
+  } else {
+    Object.assign(row, { status: 'published', published_at: row.published_at || now, review: { ...reviewed, action, version } });
+    row.versions = { ...row.versions, full: row.slug, ...(highlightRow ? { highlights: highlightRow.slug } : {}) };
+    if (highlightRow) highlightRow.versions = { full: row.slug, highlights: highlightRow.slug };
+  }
+  writeRaw(row); changed.push(row);
+  if (highlightRow) { writeRaw(highlightRow); changed.push(highlightRow); }
+  changed.push(...retired);
+  return finish(changed);
 }
 
 const EDITABLE = ['title', 'contributor_name', 'ai_model', 'description', 'commentary', 'original_url', 'tags', 'highlights'];

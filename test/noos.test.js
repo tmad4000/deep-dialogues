@@ -242,3 +242,25 @@ test('public highlights hide the original source whenever the full version is pr
     assert.equal(store.get(highlight).original_url, original_url);
   } finally { store.db.close(); }
 });
+
+test('an async sync store withdraws the original node after a failed delivery and retries by slug', async () => {
+  const remote = fakeNoos();
+  const created = await remote.fetchImpl('https://example.test/api/nodes',{method:'POST',headers:{},body:JSON.stringify({visibility:'public',idempotencyKey:'legacy'})});
+  const original = (await created.json()).id;
+  let state = {node_id:original,digest:'moderation-change',state:'pending',error:null,updated_at:'before'};
+  const store={
+    syncStatus:async()=>state, syncPublic:async()=>null, syncSlugsFor:async()=>['withdrawn'],
+    async saveSync(_slug,previous,next) {assert.deepEqual(previous,state);state={...next,updated_at:'after'};return true;},
+    async rememberRemote(){}, withSyncLock:async(_slug,fn)=>fn()
+  };
+  let first=true;
+  const sync=createNoosSync(store,config,{fetchImpl:async(url,opts)=>{
+    if(first){first=false;return new Response(null,{status:503});}
+    return remote.fetchImpl(url,opts);
+  }});
+  assert.equal((await sync.syncRetry())[0].state,'error');
+  assert.equal(state.node_id,original);
+  assert.equal((await sync.syncRetry())[0].state,'hidden');
+  assert.equal(remote.nodes.get(original).visibility,'private');
+  assert.equal(remote.nodes.size,1);
+});
