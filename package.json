@@ -14,7 +14,8 @@
   "dependencies": {
     "@supabase/supabase-js": "^2.99.3",
     "cors": "^2.8.6",
-    "express": "^5.2.1"
+    "express": "^5.2.1",
+    "pg": "8.20.0"
   },
   "devDependencies": {
     "vite": "^6.3.0"
