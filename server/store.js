@@ -17,6 +17,12 @@ export function openStore(filename) {
       id_hash TEXT PRIMARY KEY, sub TEXT NOT NULL, name TEXT, email TEXT, email_verified INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL, expires_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS issuer_sessions (
+      id_hash TEXT PRIMARY KEY, receipt TEXT, id_token TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS cleanup_issuer_session AFTER DELETE ON sessions BEGIN
+      DELETE FROM issuer_sessions WHERE id_hash = OLD.id_hash;
+    END;
     CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires_at);
     CREATE TABLE IF NOT EXISTS noos_sync (
       slug TEXT PRIMARY KEY, node_id TEXT, digest TEXT, state TEXT NOT NULL, error TEXT, updated_at TEXT NOT NULL

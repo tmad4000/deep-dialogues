@@ -43,9 +43,9 @@ export function postgresStore(connectionString) {
   return {
     engine:'postgres', close:()=>Promise.all([pool.end(),syncLocks.end()]), health:()=>pool.query('SELECT 1'),
     sessions:{
-      async create(vals) {
+      async create(vals,receipt,idToken) {
         await pool.query('DELETE FROM dialogues.sessions WHERE expires_at<$1',[vals[5]]);
-        await pool.query('INSERT INTO dialogues.sessions VALUES($1,$2,$3,$4,$5,$6,$7)',vals);
+        await pool.query('INSERT INTO dialogues.sessions (id_hash,sub,name,email,email_verified,created_at,expires_at,receipt,id_token) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',[...vals,receipt,idToken]);
       },
       async read(id) { return (await pool.query('SELECT * FROM dialogues.sessions WHERE id_hash=$1',[id])).rows[0]; },
       remove:id=>pool.query('DELETE FROM dialogues.sessions WHERE id_hash=$1',[id])
